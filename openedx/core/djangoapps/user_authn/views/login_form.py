@@ -16,7 +16,6 @@ from django_ratelimit.decorators import ratelimit
 from openedx_filters.learning.filters import (
     LoginFormTPAOverridesRequested,
     LogistrationContextRequested,
-    LogistrationMFERedirectRequested,
     LogistrationResponseRendered,
 )
 
@@ -187,14 +186,11 @@ def login_and_registration_form(request, initial_mode="login"):
         except (KeyError, ValueError, IndexError) as ex:
             log.exception("Unknown tpa_hint provider: %s", ex)
 
-    # Redirect to authn MFE if it is enabled
-    # AND
-    #   tpa_hint_provider is not available
-    # AND
-    #   user is not coming from a SAML IDP
-    # AND
-    #   no pipeline step prevents the redirect (e.g. because the legacy page must be
-    #   rendered with customized content).
+    # Redirect to the authn MFE if it is enabled AND tpa_hint_provider is not available
+    # AND the user is not coming from a SAML IDP. SAML/TPA sign-ins stay on the legacy
+    # login/registration page because it is the only view that renders the running-pipeline
+    # context (IdP email prefill, provider branding, hinted-login dialog) that the authn
+    # MFE flow does not handle.
     saml_provider = False
     running_pipeline = pipeline.get(request)
     if running_pipeline:
@@ -203,26 +199,19 @@ def login_and_registration_form(request, initial_mode="login"):
         )
 
     if should_redirect_to_authn_microfrontend() and not tpa_hint_provider and not saml_provider:
-        try:
-            # .. filter_implemented_name: LogistrationMFERedirectRequested
-            # .. filter_type: org.openedx.learning.logistration.mfe.redirect.requested.v1
-            LogistrationMFERedirectRequested.run_filter(request=request)
-        except LogistrationMFERedirectRequested.PreventRedirect:
-            pass  # Render the legacy logistration page below.
-        else:
-            # This is to handle a case where a logged-in cookie is not present but the user is authenticated.
-            # Note: If we don't handle this learner is redirected to authn MFE and then back to dashboard
-            # instead of the desired redirect URL (e.g. finish_auth) resulting in learners not enrolling
-            # into the courses.
-            if request.user.is_authenticated and redirect_to:
-                return redirect(redirect_to)
+        # This is to handle a case where a logged-in cookie is not present but the user is authenticated.
+        # Note: If we don't handle this learner is redirected to authn MFE and then back to dashboard
+        # instead of the desired redirect URL (e.g. finish_auth) resulting in learners not enrolling
+        # into the courses.
+        if request.user.is_authenticated and redirect_to:
+            return redirect(redirect_to)
 
-            query_params = request.GET.urlencode()
-            url_path = '/{}{}'.format(
-                initial_mode,
-                '?' + query_params if query_params else ''
-            )
-            return redirect(settings.AUTHN_MICROFRONTEND_URL + url_path)
+        query_params = request.GET.urlencode()
+        url_path = '/{}{}'.format(
+            initial_mode,
+            '?' + query_params if query_params else ''
+        )
+        return redirect(settings.AUTHN_MICROFRONTEND_URL + url_path)
 
     # Account activation message
     account_activation_messages = [

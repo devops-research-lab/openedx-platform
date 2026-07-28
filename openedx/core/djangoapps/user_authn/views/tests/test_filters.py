@@ -3,13 +3,11 @@ Test that various filters are fired for the vies in the user_authn app.
 """
 from unittest.mock import Mock, patch
 
-from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import override_settings
 from django.urls import reverse
 from openedx_filters import PipelineStep
 from openedx_filters.learning.filters import (
-    LogistrationMFERedirectRequested,
     StudentLoginRequested,
     StudentRegistrationRequested,
 )
@@ -324,16 +322,6 @@ class TestLogistrationResponsePipelineStep(PipelineStep):
         }
 
 
-class TestPreventMFERedirectPipelineStep(PipelineStep):
-    """
-    Utility class used when getting steps for pipeline.
-    """
-
-    def run_filter(self, request):  # pylint: disable=arguments-differ
-        """Pipeline step that keeps the user on the legacy logistration page."""
-        raise LogistrationMFERedirectRequested.PreventRedirect("Legacy page required.")
-
-
 class TestPostLoginRedirectPipelineStep(PipelineStep):
     """
     Utility class used when getting steps for pipeline.
@@ -528,7 +516,6 @@ class LogistrationPageFiltersTest(UserAPITestCase):
 
     - LogistrationContextRequested
     - LogistrationResponseRendered
-    - LogistrationMFERedirectRequested
     """
 
     def setUp(self):  # pylint: disable=arguments-differ
@@ -605,50 +592,6 @@ class LogistrationPageFiltersTest(UserAPITestCase):
 
         self.assertEqual(status.HTTP_200_OK, response.status_code)  # noqa: PT009
         self.assertNotIn("logistration-filter", response.cookies)  # noqa: PT009
-
-    @patch(
-        "openedx.core.djangoapps.user_authn.views.login_form.should_redirect_to_authn_microfrontend",
-        Mock(return_value=True),
-    )
-    @override_settings(
-        OPEN_EDX_FILTERS_CONFIG={
-            "org.openedx.learning.logistration.mfe.redirect.requested.v1": {
-                "pipeline": [
-                    "openedx.core.djangoapps.user_authn.views.tests.test_filters.TestPreventMFERedirectPipelineStep",
-                ],
-                "fail_silently": False,
-            },
-        },
-    )
-    def test_mfe_redirect_filter_prevents_redirect(self):
-        """
-        Test preventing the redirect to the authn MFE through a pipeline step.
-
-        Expected result:
-            - LogistrationMFERedirectRequested is triggered and executes TestPreventMFERedirectPipelineStep.
-            - The legacy logistration page is rendered instead of redirecting to the MFE.
-        """
-        response = self.client.get(self.url, HTTP_ACCEPT="text/html")
-
-        self.assertEqual(status.HTTP_200_OK, response.status_code)  # noqa: PT009
-
-    @patch(
-        "openedx.core.djangoapps.user_authn.views.login_form.should_redirect_to_authn_microfrontend",
-        Mock(return_value=True),
-    )
-    @override_settings(OPEN_EDX_FILTERS_CONFIG={})
-    def test_mfe_redirect_without_filter_configuration(self):
-        """
-        Test usual redirect to the authn MFE, without filter's intervention.
-
-        Expected result:
-            - LogistrationMFERedirectRequested does not have any effect on the redirect.
-            - The user is redirected to the authn MFE.
-        """
-        response = self.client.get(self.url, HTTP_ACCEPT="text/html")
-
-        self.assertEqual(status.HTTP_302_FOUND, response.status_code)  # noqa: PT009
-        self.assertEqual(response.url, settings.AUTHN_MICROFRONTEND_URL + "/login")  # noqa: PT009
 
 
 @skip_unless_lms
